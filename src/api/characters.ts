@@ -22,8 +22,22 @@ function isCharactersResponse(value: unknown): value is CharactersResponse {
   return Array.isArray(results) && results.every(isCharacter)
 }
 
-export async function fetchCharacters(signal?: AbortSignal): Promise<Character[]> {
-  const response = await fetch(`${apiBaseUrl}/character`, { signal })
+const NO_RESULTS_ERROR = 'There is nothing here'
+
+function isNoResultsBody(value: unknown): boolean {
+  return typeof value === 'object' && value !== null && (value as Record<string, unknown>).error === NO_RESULTS_ERROR
+}
+
+export async function fetchCharacters(signal?: AbortSignal, name?: string): Promise<Character[]> {
+  const url = name ? `${apiBaseUrl}/character?${new URLSearchParams({ name }).toString()}` : `${apiBaseUrl}/character`
+  const response = await fetch(url, { signal })
+  // The API responds with 404 and this exact error body when a name filter matches no characters.
+  if (name && response.status === 404) {
+    const body: unknown = await response.json().catch(() => null)
+    if (isNoResultsBody(body)) {
+      return []
+    }
+  }
   if (!response.ok) {
     throw new Error(`Request failed with status ${response.status}`)
   }

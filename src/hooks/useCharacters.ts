@@ -7,14 +7,21 @@ export type CharactersState =
   | { status: 'error' }
   | { status: 'success'; characters: Character[] }
 
-export function useCharacters() {
+export function useCharacters(name = '') {
   const [state, setState] = useState<CharactersState>({ status: 'loading' })
   const [attempt, setAttempt] = useState(0)
+  const [requestedName, setRequestedName] = useState(name)
+
+  // Reset to loading during render when the name changes, so stale results are never shown.
+  if (requestedName !== name) {
+    setRequestedName(name)
+    setState({ status: 'loading' })
+  }
 
   useEffect(() => {
     const controller = new AbortController()
 
-    fetchCharacters(controller.signal)
+    fetchCharacters(controller.signal, name)
       .then((characters) => {
         if (controller.signal.aborted) return
         setState({ status: 'success', characters })
@@ -28,7 +35,7 @@ export function useCharacters() {
     return () => {
       controller.abort()
     }
-  }, [attempt])
+  }, [name, attempt])
 
   const retry = useCallback(() => {
     setState({ status: 'loading' })

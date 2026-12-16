@@ -92,3 +92,49 @@ describe('useCharacters request cancellation', () => {
     expect(consoleErrorSpy).not.toHaveBeenCalled()
   })
 })
+
+describe('useCharacters name filter', () => {
+  it('aborts the previous request and ignores its late response when the name changes', async () => {
+    const stale = deferred<Response>()
+    const fresh = deferred<Response>()
+    fetchMock.mockReturnValueOnce(stale.promise).mockReturnValueOnce(fresh.promise)
+
+    const { result, rerender } = renderHook(({ name }) => useCharacters(name), { initialProps: { name: 'Ri' } })
+    rerender({ name: 'Rick' })
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(String(fetchMock.mock.calls[0][0])).toBe('https://rickandmortyapi.com/api/character?name=Ri')
+    expect(String(fetchMock.mock.calls[1][0])).toBe('https://rickandmortyapi.com/api/character?name=Rick')
+    expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(true)
+    expect(result.current.state).toEqual({ status: 'loading' })
+
+    fresh.resolve(jsonResponse({ results: [makeCharacter(2, 'Rick Sanchez')] }))
+    await waitFor(() => {
+      expect(result.current.state).toEqual({ status: 'success', characters: [makeCharacter(2, 'Rick Sanchez')] })
+    })
+
+    await act(async () => {
+      stale.resolve(jsonResponse({ results: [makeCharacter(1, 'Rick Stale')] }))
+      await stale.promise
+    })
+
+    expect(result.current.state).toEqual({ status: 'success', characters: [makeCharacter(2, 'Rick Sanchez')] })
+    expect(consoleErrorSpy).not.toHaveBeenCalled()
+  })
+
+  it('switches back to loading when the name changes after a successful load', async () => {
+    const next = deferred<Response>()
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ results: [makeCharacter(1, 'Morty Smith')] }))
+      .mockReturnValueOnce(next.promise)
+
+    const { result, rerender } = renderHook(({ name }) => useCharacters(name), { initialProps: { name: '' } })
+    await waitFor(() => {
+      expect(result.current.state.status).toBe('success')
+    })
+
+    rerender({ name: 'Rick' })
+
+    expect(result.current.state).toEqual({ status: 'loading' })
+  })
+})
