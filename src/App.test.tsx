@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
@@ -50,6 +50,9 @@ afterEach(() => {
   fetchMock.mockReset()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+  localStorage.clear()
+  document.documentElement.classList.remove('dark')
+  document.documentElement.style.colorScheme = ''
 })
 
 describe('App', () => {
@@ -347,3 +350,271 @@ describe('App search', () => {
   })
 })
 
+
+describe('App theme', () => {
+  const html = document.documentElement
+  const TO_DARK = 'Увімкнути темну тему'
+  const TO_LIGHT = 'Увімкнути світлу тему'
+
+  // Errors thrown from event handlers are reported to window, not to the test, so collect them explicitly.
+  let windowErrors: unknown[] = []
+  function collectWindowError(event: ErrorEvent) {
+    windowErrors.push(event.error)
+  }
+
+  beforeEach(() => {
+    fetchMock.mockImplementation(() => Promise.resolve(jsonResponse({ results: makeCharacters(20) })))
+    windowErrors = []
+    window.addEventListener('error', collectWindowError)
+  })
+
+  afterEach(() => {
+    window.removeEventListener('error', collectWindowError)
+  })
+
+  function expectLightTheme() {
+    expect(html).not.toHaveClass('dark')
+    expect(html.style.colorScheme).toBe('light')
+    expect(screen.getByRole('button', { name: TO_DARK })).toBeInTheDocument()
+  }
+
+  function expectDarkTheme() {
+    expect(html).toHaveClass('dark')
+    expect(html.style.colorScheme).toBe('dark')
+    expect(screen.getByRole('button', { name: TO_LIGHT })).toBeInTheDocument()
+  }
+
+  it('uses the light theme by default and does not write to storage', async () => {
+    render(<App />)
+    expect(await screen.findAllByRole('article')).toHaveLength(20)
+
+    expectLightTheme()
+    expect(localStorage.getItem('theme')).toBeNull()
+  })
+
+  it('toggles between light and dark themes and saves the choice', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.click(screen.getByRole('button', { name: TO_DARK }))
+    expectDarkTheme()
+    expect(localStorage.getItem('theme')).toBe('dark')
+
+    await user.click(screen.getByRole('button', { name: TO_LIGHT }))
+    expectLightTheme()
+    expect(localStorage.getItem('theme')).toBe('light')
+  })
+
+  it('toggles the theme with the keyboard', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.tab()
+    expect(screen.getByRole('button', { name: TO_DARK })).toHaveFocus()
+
+    await user.keyboard('{Enter}')
+    expectDarkTheme()
+    expect(screen.getByRole('button', { name: TO_LIGHT })).toHaveFocus()
+
+    await user.keyboard(' ')
+    expectLightTheme()
+  })
+
+  it.each([
+    ['dark', expectDarkTheme],
+    ['light', expectLightTheme],
+  ])('restores the saved %s theme on load', async (saved, expectTheme) => {
+    localStorage.setItem('theme', saved)
+
+    render(<App />)
+    expect(await screen.findAllByRole('article')).toHaveLength(20)
+
+    expectTheme()
+  })
+
+  it.each(['blue', 'DARK', ''])('falls back to the light theme for the invalid saved value "%s"', async (saved) => {
+    const user = userEvent.setup()
+    localStorage.setItem('theme', saved)
+
+    render(<App />)
+    expect(await screen.findAllByRole('article')).toHaveLength(20)
+    expectLightTheme()
+
+    await user.click(screen.getByRole('button', { name: TO_DARK }))
+    expectDarkTheme()
+    expect(localStorage.getItem('theme')).toBe('dark')
+  })
+
+  it('keeps working with the light theme when localStorage is unavailable', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new DOMException('Access denied', 'SecurityError')
+    })
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Access denied', 'SecurityError')
+    })
+
+    render(<App />)
+    expect(await screen.findAllByRole('article')).toHaveLength(20)
+    expectLightTheme()
+
+    await user.click(screen.getByRole('button', { name: TO_DARK }))
+    expectDarkTheme()
+    expect(setItem).toHaveBeenCalledWith('theme', 'dark')
+    expect(windowErrors).toEqual([])
+  })
+
+  it('keeps working with the light theme when accessing window.localStorage throws', async () => {
+    const user = userEvent.setup()
+    const getStorage = vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => {
+      throw new DOMException('Access denied', 'SecurityError')
+    })
+
+    render(<App />)
+    expect(await screen.findAllByRole('article')).toHaveLength(20)
+    expectLightTheme()
+
+    await user.click(screen.getByRole('button', { name: TO_DARK }))
+    expectDarkTheme()
+    await user.click(screen.getByRole('button', { name: TO_LIGHT }))
+    expectLightTheme()
+    expect(getStorage).toHaveBeenCalled()
+    expect(windowErrors).toEqual([])
+  })
+})
+
+describe('App theme with search', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('keeps the search query and results and sends no requests when the theme changes', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    const ricks = makeNamedCharacters(['Rick Sanchez', 'Adjudicator Rick'])
+    fetchMock.mockImplementation((input) =>
+      Promise.resolve(jsonResponse({ results: String(input) === BASE_URL ? makeCharacters(20) : ricks })),
+    )
+
+    render(<App />)
+    expect(await screen.findAllByRole('article')).toHaveLength(20)
+    const input = screen.getByRole('searchbox', { name: "Пошук за ім'ям" })
+    await user.type(input, 'Rick')
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300)
+    })
+    expect(await screen.findAllByRole('article')).toHaveLength(2)
+    const urlsBefore = requestedUrls()
+
+    await user.click(screen.getByRole('button', { name: 'Увімкнути темну тему' }))
+    await user.click(screen.getByRole('button', { name: 'Увімкнути світлу тему' }))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300)
+    })
+
+    expect(input).toHaveValue('Rick')
+    expect(screen.getAllByRole('article').map((card) => within(card).getByRole('heading').textContent)).toEqual([
+      'Rick Sanchez',
+      'Adjudicator Rick',
+    ])
+    expect(requestedUrls()).toEqual(urlsBefore)
+    expect(urlsBefore).toEqual([BASE_URL, `${BASE_URL}?name=Rick`])
+  })
+})
+
+describe('App theme during a pending search', () => {
+  const RICKS = makeNamedCharacters(['Rick Sanchez', 'Adjudicator Rick', 'Alien Rick'])
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  function cardNames(): (string | null)[] {
+    return screen.getAllByRole('article').map((card) => within(card).getByRole('heading').textContent)
+  }
+
+  it('does not restart the debounce timer or send extra requests when the theme changes', async () => {
+    fetchMock.mockImplementation((input) =>
+      Promise.resolve(jsonResponse({ results: String(input) === BASE_URL ? makeCharacters(20) : RICKS })),
+    )
+    render(<App />)
+    expect(await screen.findAllByRole('article')).toHaveLength(20)
+
+    // Fully fake clock (no real-time advancing) so the 300 ms boundary is deterministic.
+    // Synchronous fireEvent is used because the async user-event wrapper waits on a timer this clock never runs.
+    vi.useFakeTimers()
+    fireEvent.change(screen.getByRole('searchbox', { name: "Пошук за ім'ям" }), { target: { value: 'Rick' } })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200)
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Увімкнути темну тему' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Увімкнути світлу тему' }))
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(99)
+    })
+    expect(requestedUrls()).toEqual([BASE_URL])
+    expect(screen.getAllByRole('article')).toHaveLength(20)
+
+    // Exactly 300 ms after the input change: the original timer fires, not one restarted by the toggles.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1)
+    })
+    expect(requestedUrls()).toEqual([BASE_URL, `${BASE_URL}?name=Rick`])
+
+    vi.useRealTimers()
+    await vi.waitFor(() => {
+      expect(cardNames()).toEqual(['Rick Sanchez', 'Adjudicator Rick', 'Alien Rick'])
+    })
+    expect(requestedUrls()).toEqual([BASE_URL, `${BASE_URL}?name=Rick`])
+  })
+
+  it('does not abort or repeat an in-flight search request when the theme changes', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    let resolveSearch: (response: Response) => void = () => {}
+    let searchSignal: AbortSignal | null | undefined
+    fetchMock.mockImplementation((input, init) => {
+      if (String(input) === BASE_URL) return Promise.resolve(jsonResponse({ results: makeCharacters(20) }))
+      searchSignal = init?.signal
+      return new Promise<Response>((resolve) => {
+        resolveSearch = resolve
+      })
+    })
+
+    render(<App />)
+    expect(await screen.findAllByRole('article')).toHaveLength(20)
+    await user.type(screen.getByRole('searchbox', { name: "Пошук за ім'ям" }), 'Rick')
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300)
+    })
+    expect(screen.getByRole('status')).toHaveTextContent('Завантаження персонажів…')
+    expect(searchSignal).toBeInstanceOf(AbortSignal)
+
+    await user.click(screen.getByRole('button', { name: 'Увімкнути темну тему' }))
+    await user.click(screen.getByRole('button', { name: 'Увімкнути світлу тему' }))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300)
+    })
+
+    expect(searchSignal?.aborted).toBe(false)
+    expect(requestedUrls()).toEqual([BASE_URL, `${BASE_URL}?name=Rick`])
+    expect(screen.getByRole('status')).toBeInTheDocument()
+    expect(screen.getByRole('searchbox', { name: "Пошук за ім'ям" })).toHaveValue('Rick')
+
+    await act(async () => {
+      resolveSearch(jsonResponse({ results: RICKS }))
+    })
+
+    await vi.waitFor(() => {
+      expect(cardNames()).toEqual(['Rick Sanchez', 'Adjudicator Rick', 'Alien Rick'])
+    })
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(searchSignal?.aborted).toBe(false)
+    expect(requestedUrls()).toEqual([BASE_URL, `${BASE_URL}?name=Rick`])
+  })
+})

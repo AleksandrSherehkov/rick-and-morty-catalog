@@ -1,1 +1,13 @@
 @import "tailwindcss";
+
+/* Notes mention class names that are not used by the app; keep them out of the generated CSS. */
+@source not "../NOTES.md";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Page background lives on <html> so it is painted before React mounts (the theme class is set by the inline script in index.html). */
+@layer base {
+  html {
+    @apply bg-slate-50 dark:bg-slate-900;
+  }
+}
