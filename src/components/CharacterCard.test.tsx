@@ -11,7 +11,7 @@ function renderWithStatus(status: string) {
     species: 'Human',
     image: 'https://example.com/1.jpeg',
   }
-  render(<CharacterCard character={character} />)
+  render(<CharacterCard character={character} onSelect={() => {}} />)
   const label = screen.getByText('Статус:').nextElementSibling
   const dot = label?.querySelector('span[aria-hidden="true"]')
   return { label, dot }

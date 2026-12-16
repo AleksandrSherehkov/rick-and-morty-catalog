@@ -618,3 +618,533 @@ describe('App theme during a pending search', () => {
     expect(requestedUrls()).toEqual([BASE_URL, `${BASE_URL}?name=Rick`])
   })
 })
+
+describe('App character details', () => {
+  const EPISODE = 'https://rickandmortyapi.com/api/episode'
+
+  // Shaped like real API objects, including fields the app ignores (url, created).
+  const RICK = {
+    id: 1,
+    name: 'Rick Sanchez',
+    status: 'Alive',
+    species: 'Human',
+    type: '',
+    gender: 'Male',
+    origin: { name: 'Earth (C-137)', url: 'https://rickandmortyapi.com/api/location/1' },
+    location: { name: 'Citadel of Ricks', url: 'https://rickandmortyapi.com/api/location/3' },
+    image: 'https://rickandmortyapi.com/api/character/avatar/1.jpeg',
+    episode: [`${EPISODE}/1`, `${EPISODE}/2`, `${EPISODE}/3`],
+    url: 'https://rickandmortyapi.com/api/character/1',
+    created: '2017-11-04T18:48:46.250Z',
+  }
+  const MORTY = {
+    ...RICK,
+    id: 2,
+    name: 'Morty Smith',
+    origin: { name: 'unknown', url: '' },
+    image: 'https://rickandmortyapi.com/api/character/avatar/2.jpeg',
+    episode: [`${EPISODE}/1`, `${EPISODE}/2`],
+  }
+  const LINCLER = {
+    ...RICK,
+    id: 7,
+    name: 'Abradolf Lincler',
+    status: 'unknown',
+    type: 'Genetic experiment',
+    origin: { name: 'Earth (Replacement Dimension)', url: '' },
+    location: { name: 'Testicle Monster Dimension', url: '' },
+    image: 'https://rickandmortyapi.com/api/character/avatar/7.jpeg',
+  }
+  const MYSTERY = {
+    ...RICK,
+    id: 9,
+    name: 'Mystery Being',
+    status: 'unknown',
+    species: 'unknown',
+    type: 'unknown',
+    gender: 'unknown',
+    origin: { name: 'unknown', url: '' },
+    location: { name: 'unknown', url: '' },
+    episode: [],
+  }
+
+  function respondWith(results: unknown[]) {
+    fetchMock.mockImplementation(() => Promise.resolve(jsonResponse({ results })))
+  }
+
+  async function renderCatalog(results: unknown[] = [RICK, MORTY, LINCLER]) {
+    respondWith(results)
+    render(<App />)
+    expect(await screen.findAllByRole('article')).toHaveLength(results.length)
+  }
+
+  function cardButton(name: string) {
+    return within(screen.getByRole('list')).getByRole('button', { name })
+  }
+
+  function getDialog(name?: string) {
+    return screen.getByRole('dialog', name === undefined ? {} : { name })
+  }
+
+  function details(dialog: HTMLElement): Record<string, string | null> {
+    return Object.fromEntries(
+      within(dialog)
+        .getAllByRole('term')
+        .map((term) => [term.textContent, term.nextElementSibling?.textContent ?? null]),
+    )
+  }
+
+  function expectNoEmptyValues(dialog: HTMLElement) {
+    expect(dialog.textContent).not.toMatch(/undefined|null/)
+    for (const definition of within(dialog).getAllByRole('definition')) {
+      expect(definition.textContent?.trim()).not.toBe('')
+    }
+  }
+
+  // jsdom has no layout: give the dialog a box so pointer positions can be inside (center) or outside (corner) of it.
+  const DIALOG_BOX = new DOMRect(100, 100, 400, 500)
+  const INSIDE = { clientX: 300, clientY: 350 }
+  const OUTSIDE = { clientX: 20, clientY: 20 }
+
+  function layOut(dialog: HTMLElement) {
+    vi.spyOn(dialog, 'getBoundingClientRect').mockReturnValue(DIALOG_BOX)
+  }
+
+  // A real mouse click on the backdrop: press and release outside the dialog box, both targeting the <dialog>.
+  async function clickBackdrop(user: ReturnType<typeof userEvent.setup>, dialog: HTMLElement) {
+    layOut(dialog)
+    await user.pointer([
+      { keys: '[MouseLeft>]', target: dialog, coords: OUTSIDE },
+      { keys: '[/MouseLeft]', target: dialog, coords: OUTSIDE },
+    ])
+  }
+
+  const PRIMARY = { pointerId: 1, isPrimary: true, button: 0 }
+
+  it('opens a dialog with the details of the clicked character', async () => {
+    const user = userEvent.setup()
+    await renderCatalog()
+
+    const trigger = cardButton('Rick Sanchez')
+    expect(trigger).toHaveAttribute('aria-haspopup', 'dialog')
+    await user.click(trigger)
+
+    const dialog = getDialog('Rick Sanchez')
+    expect(within(dialog).getByRole('heading', { name: 'Rick Sanchez' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('img', { name: 'Rick Sanchez' })).toHaveAttribute(
+      'src',
+      'https://rickandmortyapi.com/api/character/avatar/1.jpeg',
+    )
+    expect(details(dialog)).toEqual({
+      Статус: 'Живий',
+      Вид: 'Людина',
+      Стать: 'Чоловіча',
+      'Місце походження': 'Earth (C-137)',
+      'Останнє відоме місцеперебування': 'Citadel of Ricks',
+      'Кількість епізодів': '3',
+    })
+    expect(within(dialog).getByRole('button', { name: 'Закрити' })).toBeInTheDocument()
+    expectNoEmptyValues(dialog)
+  })
+
+  it('shows the subtype in the original language when it is present', async () => {
+    const user = userEvent.setup()
+    await renderCatalog()
+
+    await user.click(cardButton('Abradolf Lincler'))
+
+    expect(details(getDialog('Abradolf Lincler'))).toMatchObject({
+      Статус: 'Невідомо',
+      Підвид: 'Genetic experiment',
+      'Місце походження': 'Earth (Replacement Dimension)',
+      'Останнє відоме місцеперебування': 'Testicle Monster Dimension',
+    })
+  })
+
+  it('shows known unknown values as «Невідомо» and an empty episode list as 0', async () => {
+    const user = userEvent.setup()
+    await renderCatalog([MYSTERY])
+
+    await user.click(cardButton('Mystery Being'))
+
+    const dialog = getDialog('Mystery Being')
+    expect(details(dialog)).toEqual({
+      Статус: 'Невідомо',
+      Вид: 'Невідомо',
+      Підвид: 'Невідомо',
+      Стать: 'Невідомо',
+      'Місце походження': 'Невідомо',
+      'Останнє відоме місцеперебування': 'Невідомо',
+      'Кількість епізодів': '0',
+    })
+    expectNoEmptyValues(dialog)
+  })
+
+  it('closes with the «Закрити» button', async () => {
+    const user = userEvent.setup()
+    await renderCatalog()
+    await user.click(cardButton('Rick Sanchez'))
+
+    await user.click(within(getDialog()).getByRole('button', { name: 'Закрити' }))
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('closes with the Escape key', async () => {
+    const user = userEvent.setup()
+    await renderCatalog()
+    await user.click(cardButton('Rick Sanchez'))
+    expect(getDialog()).toBeInTheDocument()
+
+    await user.keyboard('{Escape}')
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('closes on a click outside the dialog content (on the backdrop)', async () => {
+    const user = userEvent.setup()
+    await renderCatalog()
+    await user.click(cardButton('Rick Sanchez'))
+
+    // Clicks on ::backdrop target the <dialog> element itself, whose content fills the whole box.
+    await clickBackdrop(user, getDialog())
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('stays open on clicks inside the dialog', async () => {
+    const user = userEvent.setup()
+    await renderCatalog()
+    await user.click(cardButton('Rick Sanchez'))
+    const dialog = getDialog('Rick Sanchez')
+    const content = dialog.firstElementChild
+    expect(content).toBeInstanceOf(HTMLElement)
+
+    await user.click(within(dialog).getByRole('img', { name: 'Rick Sanchez' }))
+    await user.click(within(dialog).getByRole('heading', { name: 'Rick Sanchez' }))
+    await user.click(within(dialog).getByText('Earth (C-137)'))
+    await user.click(within(dialog).getByText('Кількість епізодів'))
+    await user.click(content as HTMLElement)
+
+    expect(getDialog('Rick Sanchez')).toBe(dialog)
+  })
+
+  it('stays open when a press starts inside and the click lands on the dialog (text selection)', async () => {
+    const user = userEvent.setup()
+    await renderCatalog()
+    await user.click(cardButton('Rick Sanchez'))
+    const dialog = getDialog('Rick Sanchez')
+
+    fireEvent.pointerDown(within(dialog).getByText('Earth (C-137)'))
+    fireEvent.click(dialog)
+
+    expect(getDialog('Rick Sanchez')).toBe(dialog)
+  })
+
+  it.each([
+    ['missing', { type: undefined, gender: undefined, origin: undefined, location: undefined, episode: undefined }],
+    ['null', { type: null, gender: null, origin: null, location: null, episode: null }],
+    ['empty or blank', { type: '', gender: '   ', origin: { name: '' }, location: { name: ' \t ' }, episode: '' }],
+    ['invalid', { type: 5, gender: 1, origin: { name: 5 }, location: 'Earth', episode: { length: 3 } }],
+  ])('hides rows for %s optional fields without breaking the catalog', async (_label, overrides) => {
+    const user = userEvent.setup()
+    const broken = { ...RICK, id: 50, name: 'Broken Rick', ...overrides }
+    await renderCatalog([broken, MORTY])
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+    await user.click(cardButton('Broken Rick'))
+
+    const dialog = getDialog('Broken Rick')
+    expect(details(dialog)).toEqual({ Статус: 'Живий', Вид: 'Людина' })
+    expect(within(dialog).getByRole('img', { name: 'Broken Rick' })).toBeInTheDocument()
+    expectNoEmptyValues(dialog)
+  })
+
+  it('hides a blank required value instead of showing an empty row', async () => {
+    const user = userEvent.setup()
+    await renderCatalog([{ ...RICK, species: '   ' }])
+
+    await user.click(cardButton('Rick Sanchez'))
+
+    const dialog = getDialog('Rick Sanchez')
+    expect(details(dialog)).not.toHaveProperty('Вид')
+    expectNoEmptyValues(dialog)
+  })
+
+  it.each([
+    ['an empty array', [], '0'],
+    ['an array of episode URLs', [`${EPISODE}/1`, `${EPISODE}/2`], '2'],
+  ])('shows the episode count for %s', async (_label, episode, expected) => {
+    const user = userEvent.setup()
+    await renderCatalog([{ ...RICK, episode }])
+
+    await user.click(cardButton('Rick Sanchez'))
+
+    expect(details(getDialog('Rick Sanchez'))['Кількість епізодів']).toBe(expected)
+  })
+
+  it.each([
+    ['a missing field', undefined],
+    ['null', null],
+    ['a string', `${EPISODE}/1`],
+    ['an array of numbers', [1, 2]],
+    ['an array with an empty string', [`${EPISODE}/1`, '']],
+    ['an array with a blank string', [`${EPISODE}/1`, '   ']],
+    ['an array with null', [`${EPISODE}/1`, null]],
+  ])('hides the episode count for %s', async (_label, episode) => {
+    const user = userEvent.setup()
+    await renderCatalog([{ ...RICK, episode }])
+
+    await user.click(cardButton('Rick Sanchez'))
+
+    const dialog = getDialog('Rick Sanchez')
+    expect(details(dialog)).not.toHaveProperty('Кількість епізодів')
+    expect(details(dialog)).toHaveProperty('Стать', 'Чоловіча')
+    expectNoEmptyValues(dialog)
+  })
+
+  it('shows the current data when another character is opened after closing', async () => {
+    const user = userEvent.setup()
+    await renderCatalog()
+
+    await user.click(cardButton('Rick Sanchez'))
+    expect(details(getDialog('Rick Sanchez'))['Місце походження']).toBe('Earth (C-137)')
+    await user.click(within(getDialog()).getByRole('button', { name: 'Закрити' }))
+
+    await user.click(cardButton('Morty Smith'))
+
+    const dialog = getDialog('Morty Smith')
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    expect(within(dialog).getByRole('img', { name: 'Morty Smith' })).toHaveAttribute(
+      'src',
+      'https://rickandmortyapi.com/api/character/avatar/2.jpeg',
+    )
+    expect(details(dialog)).toMatchObject({ 'Місце походження': 'Невідомо', 'Кількість епізодів': '2' })
+    expect(within(dialog).queryByText('Rick Sanchez')).not.toBeInTheDocument()
+    expect(within(dialog).queryByText('Earth (C-137)')).not.toBeInTheDocument()
+  })
+
+  it('does not send API requests when the dialog is opened and closed', async () => {
+    const user = userEvent.setup()
+    await renderCatalog()
+    expect(requestedUrls()).toEqual([BASE_URL])
+
+    await user.click(cardButton('Rick Sanchez'))
+    await user.click(within(getDialog()).getByRole('button', { name: 'Закрити' }))
+    await user.click(cardButton('Morty Smith'))
+    await user.keyboard('{Escape}')
+    await user.click(cardButton('Abradolf Lincler'))
+    await clickBackdrop(user, getDialog())
+
+    expect(requestedUrls()).toEqual([BASE_URL])
+  })
+
+  it('opens from the keyboard with Enter and Space and returns focus to the card after closing', async () => {
+    const user = userEvent.setup()
+    await renderCatalog()
+
+    await user.tab() // theme toggle
+    await user.tab() // search field
+    await user.tab()
+    const rickButton = cardButton('Rick Sanchez')
+    expect(rickButton).toHaveFocus()
+
+    await user.keyboard('{Enter}')
+    // jsdom does not run the native dialog focusing steps, so move focus inside the way browsers do on showModal().
+    within(getDialog('Rick Sanchez')).getByRole('button', { name: 'Закрити' }).focus()
+    await user.keyboard('{Enter}')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(rickButton).toHaveFocus()
+
+    await user.tab()
+    const mortyButton = cardButton('Morty Smith')
+    expect(mortyButton).toHaveFocus()
+    await user.keyboard(' ')
+    within(getDialog('Morty Smith')).getByRole('button', { name: 'Закрити' }).focus()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(mortyButton).toHaveFocus()
+  })
+
+  it('returns focus to the card after closing with a backdrop click', async () => {
+    const user = userEvent.setup()
+    await renderCatalog()
+
+    await user.click(cardButton('Morty Smith'))
+    await clickBackdrop(user, getDialog())
+
+    expect(cardButton('Morty Smith')).toHaveFocus()
+  })
+
+  it('keeps the selected theme, the search query and its results', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      fetchMock.mockImplementation((input) =>
+        Promise.resolve(jsonResponse({ results: String(input) === BASE_URL ? makeCharacters(20) : [RICK, MORTY] })),
+      )
+      render(<App />)
+      expect(await screen.findAllByRole('article')).toHaveLength(20)
+
+      await user.click(screen.getByRole('button', { name: 'Увімкнути темну тему' }))
+      const input = screen.getByRole('searchbox', { name: "Пошук за ім'ям" })
+      await user.type(input, 'Rick')
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300)
+      })
+      expect(await screen.findAllByRole('article')).toHaveLength(2)
+
+      await user.click(cardButton('Rick Sanchez'))
+      await user.click(within(getDialog()).getByRole('button', { name: 'Закрити' }))
+      await user.click(cardButton('Morty Smith'))
+      await user.keyboard('{Escape}')
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300)
+      })
+
+      expect(input).toHaveValue('Rick')
+      expect(screen.getAllByRole('article').map((card) => within(card).getByRole('heading').textContent)).toEqual([
+        'Rick Sanchez',
+        'Morty Smith',
+      ])
+      expect(document.documentElement).toHaveClass('dark')
+      expect(localStorage.getItem('theme')).toBe('dark')
+      expect(screen.getByRole('button', { name: 'Увімкнути світлу тему' })).toBeInTheDocument()
+      expect(requestedUrls()).toEqual([BASE_URL, `${BASE_URL}?name=Rick`])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps the catalog, search and theme toggle working after the dialog is closed', async () => {
+    const user = userEvent.setup()
+    await renderCatalog()
+    await user.click(cardButton('Rick Sanchez'))
+    await user.keyboard('{Escape}')
+
+    await user.click(screen.getByRole('button', { name: 'Увімкнути темну тему' }))
+    expect(document.documentElement).toHaveClass('dark')
+    await user.type(screen.getByRole('searchbox', { name: "Пошук за ім'ям" }), 'Morty')
+    await vi.waitFor(() => {
+      expect(requestedUrls()).toEqual([BASE_URL, `${BASE_URL}?name=Morty`])
+    })
+    await user.click(await screen.findByRole('button', { name: 'Morty Smith' }))
+    expect(getDialog('Morty Smith')).toBeInTheDocument()
+  })
+
+  it('stays open when the press starts inside and the release and click are outside', async () => {
+    const user = userEvent.setup()
+    await renderCatalog()
+    await user.click(cardButton('Rick Sanchez'))
+    const dialog = getDialog('Rick Sanchez')
+    layOut(dialog)
+
+    fireEvent.pointerDown(within(dialog).getByText('Earth (C-137)'), { ...PRIMARY, ...INSIDE })
+    fireEvent.pointerUp(dialog, { ...PRIMARY, ...OUTSIDE })
+    fireEvent.click(dialog, OUTSIDE)
+
+    expect(getDialog('Rick Sanchez')).toBe(dialog)
+  })
+
+  it('stays open when the press starts outside and is released inside', async () => {
+    const user = userEvent.setup()
+    await renderCatalog()
+    await user.click(cardButton('Rick Sanchez'))
+    const dialog = getDialog('Rick Sanchez')
+    layOut(dialog)
+
+    // Pointer capture (implicit for touch) keeps targeting the <dialog>, so only the position shows the release is inside.
+    fireEvent.pointerDown(dialog, { ...PRIMARY, ...OUTSIDE })
+    fireEvent.pointerUp(dialog, { ...PRIMARY, ...INSIDE })
+    fireEvent.click(dialog, INSIDE)
+    expect(getDialog('Rick Sanchez')).toBe(dialog)
+
+    fireEvent.pointerDown(dialog, { ...PRIMARY, ...OUTSIDE })
+    fireEvent.pointerUp(within(dialog).getByText('Earth (C-137)'), { ...PRIMARY, ...INSIDE })
+    fireEvent.click(dialog, INSIDE)
+    expect(getDialog('Rick Sanchez')).toBe(dialog)
+  })
+
+  it('stays open after a cancelled press and does not reuse its state for a later click', async () => {
+    const user = userEvent.setup()
+    await renderCatalog()
+    await user.click(cardButton('Rick Sanchez'))
+    const dialog = getDialog('Rick Sanchez')
+    layOut(dialog)
+
+    fireEvent.pointerDown(dialog, { ...PRIMARY, ...OUTSIDE })
+    fireEvent.pointerCancel(dialog, PRIMARY)
+    fireEvent.pointerUp(dialog, { ...PRIMARY, ...OUTSIDE })
+    fireEvent.click(dialog, OUTSIDE)
+    expect(getDialog('Rick Sanchez')).toBe(dialog)
+
+    // A completed backdrop gesture is consumed by its click; a click without a new press does not close the dialog.
+    fireEvent.pointerDown(dialog, { ...PRIMARY, ...OUTSIDE })
+    fireEvent.pointerUp(dialog, { ...PRIMARY, ...OUTSIDE })
+    fireEvent.pointerDown(within(dialog).getByText('Earth (C-137)'), { ...PRIMARY, ...INSIDE })
+    fireEvent.click(dialog, OUTSIDE)
+    expect(getDialog('Rick Sanchez')).toBe(dialog)
+
+    await clickBackdrop(user, dialog)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  describe('when search results change while the dialog is open', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    // Typing starts the debounce; the card is opened before it fires, so the results are replaced behind the dialog.
+    async function openWhileDebouncing(query: string, searchResults: unknown[]) {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      fetchMock.mockImplementation((input) =>
+        Promise.resolve(jsonResponse({ results: String(input) === BASE_URL ? [RICK, MORTY, LINCLER] : searchResults })),
+      )
+      render(<App />)
+      expect(await screen.findAllByRole('article')).toHaveLength(3)
+
+      await user.type(screen.getByRole('searchbox', { name: "Пошук за ім'ям" }), query)
+      const trigger = cardButton('Rick Sanchez')
+      await user.click(trigger)
+      expect(getDialog('Rick Sanchez')).toBeInTheDocument()
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300)
+      })
+      await vi.waitFor(() => {
+        expect(screen.getAllByRole('article')).toHaveLength(searchResults.length)
+      })
+      expect(trigger.isConnected).toBe(false)
+      expect(getDialog('Rick Sanchez')).toBeInTheDocument()
+      expect(requestedUrls()).toEqual([BASE_URL, `${BASE_URL}?name=${query}`])
+      return { user, trigger }
+    }
+
+    it('returns focus to the re-rendered card of the same character', async () => {
+      const { user, trigger } = await openWhileDebouncing('Rick', [LINCLER, RICK])
+
+      await user.keyboard('{Escape}')
+
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      const rerendered = cardButton('Rick Sanchez')
+      expect(rerendered).not.toBe(trigger)
+      expect(rerendered).toHaveFocus()
+    })
+
+    it('moves focus to the search field when the character is no longer in the results', async () => {
+      const { user } = await openWhileDebouncing('Morty', [MORTY])
+
+      await user.click(within(getDialog()).getByRole('button', { name: 'Закрити' }))
+
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Rick Sanchez' })).not.toBeInTheDocument()
+      const input = screen.getByRole('searchbox', { name: "Пошук за ім'ям" })
+      expect(input).toHaveFocus()
+      expect(input).toHaveValue('Morty')
+    })
+  })
+})

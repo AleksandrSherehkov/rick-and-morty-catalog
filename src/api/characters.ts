@@ -1,25 +1,64 @@
-import type { Character, CharactersResponse } from '../types/character'
+import type { Character } from '../types/character'
 
 const DEFAULT_API_BASE_URL = 'https://rickandmortyapi.com/api'
 
 const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL || DEFAULT_API_BASE_URL).replace(/\/+$/, '')
 
-function isCharacter(value: unknown): value is Character {
-  if (typeof value !== 'object' || value === null) return false
-  const c = value as Record<string, unknown>
+type RequiredCharacterFields = Pick<Character, 'id' | 'name' | 'status' | 'species' | 'image'>
+
+/** A character from the API whose required fields are validated; other fields are still unchecked. */
+type RawCharacter = RequiredCharacterFields & Record<string, unknown>
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+function isCharacter(value: unknown): value is RawCharacter {
+  if (!isRecord(value)) return false
   return (
-    typeof c.id === 'number' &&
-    typeof c.name === 'string' &&
-    typeof c.status === 'string' &&
-    typeof c.species === 'string' &&
-    typeof c.image === 'string'
+    typeof value.id === 'number' &&
+    typeof value.name === 'string' &&
+    typeof value.status === 'string' &&
+    typeof value.species === 'string' &&
+    typeof value.image === 'string'
   )
 }
 
-function isCharactersResponse(value: unknown): value is CharactersResponse {
-  if (typeof value !== 'object' || value === null) return false
-  const results = (value as Record<string, unknown>).results
+function isCharactersResponse(value: unknown): value is { results: RawCharacter[] } {
+  if (!isRecord(value)) return false
+  const results = value.results
   return Array.isArray(results) && results.every(isCharacter)
+}
+
+function optionalText(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const text = value.trim()
+  return text === '' ? undefined : text
+}
+
+function optionalPlaceName(value: unknown): string | undefined {
+  return isRecord(value) ? optionalText(value.name) : undefined
+}
+
+function optionalEpisodeCount(value: unknown): number | undefined {
+  const isValid = Array.isArray(value) && value.every((episode) => optionalText(episode) !== undefined)
+  return isValid ? value.length : undefined
+}
+
+// Optional fields are only needed for the details view, so invalid values are dropped instead of failing the whole catalog.
+function parseCharacter(raw: RawCharacter): Character {
+  return {
+    id: raw.id,
+    name: raw.name,
+    status: raw.status,
+    species: raw.species,
+    image: raw.image,
+    type: optionalText(raw.type),
+    gender: optionalText(raw.gender),
+    originName: optionalPlaceName(raw.origin),
+    locationName: optionalPlaceName(raw.location),
+    episodeCount: optionalEpisodeCount(raw.episode),
+  }
 }
 
 const NO_RESULTS_ERROR = 'There is nothing here'
@@ -45,5 +84,5 @@ export async function fetchCharacters(signal?: AbortSignal, name?: string): Prom
   if (!isCharactersResponse(data)) {
     throw new Error('Unexpected API response format')
   }
-  return data.results
+  return data.results.map(parseCharacter)
 }

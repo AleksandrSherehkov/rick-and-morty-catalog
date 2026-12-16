@@ -9,5 +9,12 @@
 @layer base {
   html {
     @apply bg-slate-50 dark:bg-slate-900;
+    /* Always reserve the scrollbar space so locking the scroll for a modal dialog never shifts the layout. */
+    scrollbar-gutter: stable;
+  }
+
+  /* Lock page scrolling while a modal dialog is open; overflow: hidden keeps the scroll position. */
+  html:has(dialog:modal) {
+    overflow: hidden;
   }
 }

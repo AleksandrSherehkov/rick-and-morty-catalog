@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { getSpeciesLabel, getStatusLabel } from './labels'
+import { getGenderLabel, getSpeciesLabel, getStatusLabel, getUnknownAwareLabel } from './labels'
 
 describe('getStatusLabel', () => {
   it('translates known statuses', () => {
@@ -26,5 +26,30 @@ describe('getSpeciesLabel', () => {
 
   it('does not resolve inherited object keys', () => {
     expect(getSpeciesLabel('toString')).toBe('toString')
+  })
+})
+
+describe('getGenderLabel', () => {
+  it('translates known genders', () => {
+    expect(getGenderLabel('Male')).toBe('Чоловіча')
+    expect(getGenderLabel('Female')).toBe('Жіноча')
+    expect(getGenderLabel('Genderless')).toBe('Без статі')
+    expect(getGenderLabel('unknown')).toBe('Невідомо')
+  })
+
+  it('returns unknown genders as is and does not resolve inherited object keys', () => {
+    expect(getGenderLabel('Other')).toBe('Other')
+    expect(getGenderLabel('toString')).toBe('toString')
+  })
+})
+
+describe('getUnknownAwareLabel', () => {
+  it('translates the unknown placeholder', () => {
+    expect(getUnknownAwareLabel('unknown')).toBe('Невідомо')
+  })
+
+  it('keeps proper names as is', () => {
+    expect(getUnknownAwareLabel('Earth (C-137)')).toBe('Earth (C-137)')
+    expect(getUnknownAwareLabel('Unknown Planet')).toBe('Unknown Planet')
   })
 })

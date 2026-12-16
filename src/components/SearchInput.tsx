@@ -1,11 +1,12 @@
-import { useId } from 'react'
+import { useId, type Ref } from 'react'
 
 interface SearchInputProps {
   value: string
   onChange: (value: string) => void
+  ref?: Ref<HTMLInputElement>
 }
 
-export function SearchInput({ value, onChange }: SearchInputProps) {
+export function SearchInput({ value, onChange, ref }: SearchInputProps) {
   const inputId = useId()
   const hintId = useId()
 
@@ -15,6 +16,7 @@ export function SearchInput({ value, onChange }: SearchInputProps) {
         Пошук за ім'ям
       </label>
       <input
+        ref={ref}
         id={inputId}
         type="search"
         value={value}
